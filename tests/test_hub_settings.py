@@ -150,6 +150,17 @@ class TestHubSettings:
         assert keywords["local_files_only"]
         assert keywords["revision"] == "main"
 
+    def test_local_loads_resolve_no_token(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        cache_repository(tmp_path / "cache")
+
+        def refuse(self: HubSettings) -> AccessToken | None:
+            raise AssertionError("a local load must not resolve a token")
+
+        monkeypatch.setattr(HubSettings, "token", refuse)
+        settings: HubSettings = HubSettings(cache_directory=str(tmp_path / "cache")).with_token(AccessToken("hf_given"))
+        assert settings.pretrained_keywords(str(tmp_path))["token"] is False
+        assert settings.with_offline(True).pretrained_keywords(REPOSITORY)["token"] is False
+
     def test_offline_pretrained_location_is_the_cached_snapshot(self, tmp_path: Path) -> None:
         snapshot: Path = cache_repository(tmp_path / "cache")
         settings: HubSettings = HubSettings(cache_directory=str(tmp_path / "cache"))

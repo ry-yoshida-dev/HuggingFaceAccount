@@ -213,7 +213,8 @@ class HubSettings:
         A path naming an existing folder is loaded from that folder. Offline, a repository id becomes its snapshot
         folder in the cache, so ``transformers`` loads a local folder and sends no request at all, not even the
         background request converting a checkpoint cached only as ``pytorch_model.bin`` to safetensors. Online, the
-        repository id is passed with ``revision``.
+        repository id is passed with ``revision``. A local folder or cached snapshot resolves no token, so no stored
+        login is read or refreshed; ``token`` is then ``False``.
 
         Parameters
         ----------
@@ -257,10 +258,11 @@ class HubSettings:
                 cache_dir=self.cache_path,
                 local_files_only=False,
             )
+        # Only local files are read, so no token is resolved: no stored login is read or refreshed.
         return PretrainedKeywords(
             pretrained_model_name_or_path=location,
             revision="main",
-            token=self._token_argument(),
+            token=False,
             cache_dir=self.cache_path,
             local_files_only=True,
         )

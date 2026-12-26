@@ -5,6 +5,14 @@ All notable changes are recorded here. The format follows
 [Semantic Versioning](https://semver.org/); before 1.0.0, a minor version may break
 the API.
 
+## [0.2.1] - Unreleased
+
+### Fixed
+
+- `HubSettings.pretrained_keywords` resolved a token for a local folder and for the cached snapshot read offline,
+  reading the stored login and possibly refreshing it over the network, although the token is never sent. It now
+  gives `token=False` for every local load.
+
 ## [0.2.0] - 2026-12-26
 
 ### Added
