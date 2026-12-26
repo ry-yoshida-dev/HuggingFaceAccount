@@ -29,6 +29,7 @@ Homepage = "https://github.com/ry-yoshida-dev/HuggingFaceAccount"
 
 [project.optional-dependencies]
 dev = [
+    "dataclass-initializer @ git+https://github.com/ry-yoshida-dev/DataclassInitializer.git",
     "pytest>=8.0",
     "mypy>=1.13",
     "basedpyright>=1.20",

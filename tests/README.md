@@ -17,6 +17,7 @@ network access and without reading the real token.
 | [test_credentials.py](./test_credentials.py) | Sources of each credential and whether a login changes them. |
 | [test_token_store.py](./test_token_store.py) | Files and format of the stored login, and logout. |
 | [test_hub_settings.py](./test_hub_settings.py) | Arguments of downloads, `from_pretrained`, and `HfApi`, offline snapshots, and concurrent settings. |
+| [test_hub_config.py](./test_hub_config.py) | Configuration sections built into settings, token sources, refused tokens, and early validation. |
 | [test_hub_account_access.py](./test_hub_account_access.py) | Access, access requests, gating, identity, offline settings, and the unreachable period. |
 | [test_hub_account_login.py](./test_hub_account_login.py) | Token and browser logins, refused logins, cancellation, expiry, and logout. |
 | [test_hub_api_client.py](./test_hub_api_client.py) | Timeouts, server errors, and routes of the Hub API client. |

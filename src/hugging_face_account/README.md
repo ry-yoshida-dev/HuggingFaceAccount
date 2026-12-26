@@ -10,6 +10,7 @@ some settings: identity, access to repositories, and login.
 | Component | Description |
 | --------- | ----------- |
 | [settings.py](./settings.py) | `HubSettings`: credential, endpoint, cache directory, and offline mode, turned into download and `from_pretrained` arguments, an `HfApi`, or a cached snapshot folder. |
+| [hub_config.py](./hub_config.py) | `HubConfig`: `HubSettings` in the shape of a configuration file section, naming a token source but never a token. |
 | [account.py](./account.py) | `HubAccount`: identity, access to repositories, access requests, gating, token and browser login, and logout, remembering an unreachable Hub for a while. |
 | [account_identity.py](./account_identity.py) | `AccountIdentity`: account name, organizations, and token of a `whoami` answer. |
 | [repository_type.py](./repository_type.py) | `RepositoryType`: model, dataset, or Space. |

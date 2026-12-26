@@ -5,7 +5,8 @@
 `hugging_face_account` manages Hugging Face Hub access from inside a program instead of environment variables and
 global state. `HubSettings` holds the token source, endpoint, cache directory, and offline mode, and turns them into
 the typed arguments of each library call, so settings with different tokens, caches, or offline modes work side by
-side in one process. `HubAccount` tells which account a token belongs to, whether a repository can be downloaded or
+side in one process; `HubConfig` is the same settings as a configuration file section, which names a token source
+but never a token. `HubAccount` tells which account a token belongs to, whether a repository can be downloaded or
 needs a login or its owner's approval, and where an access request stands, and logs in with the browser or a token
 stored where `hf auth login` stores it. Importing the package loads neither `huggingface_hub` nor `transformers`.
 
@@ -58,6 +59,29 @@ path = huggingface_hub.hf_hub_download(repo_id="owner/model", filename="config.j
 
 ci = HubSettings(credential=GivenCredential(AccessToken.parse(secret_from_vault)), is_offline=True)
 folder = huggingface_hub.snapshot_download("owner/model", **ci.download_keywords())
+```
+
+Build the settings from a configuration file, such as a Hydra config, with
+[DictConfigHandler](https://github.com/ry-yoshida-dev/DictConfigHandler). The `hub` section names where the token
+comes from (`environment`, `stored`, or `anonymous`) and never holds a token; pass a token the program holds in code:
+
+```yaml
+hub:
+  credential: environment
+  token_variable_names: [HF_TOKEN, HUGGING_FACE_HUB_TOKEN]
+  endpoint: null
+  cache_directory: /data/hf-cache
+  is_offline: false
+```
+
+```python
+from dictconfig_handler import DictConfigHandler
+
+from hugging_face_account import HubConfig
+
+config = DictConfigHandler(cfg=cfg).build_dataclass(HubConfig, key="hub")
+settings = config.to_settings()
+from_vault = config.to_settings(credential=GivenCredential(AccessToken.parse(secret_from_vault)))
 ```
 
 Load a `transformers` model, from the cache alone when offline, and manage repositories:

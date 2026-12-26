@@ -1,6 +1,6 @@
 import os
 from dataclasses import dataclass, field
-from typing import override
+from typing import ClassVar, override
 
 from ..access_token import AccessToken
 from ..credential import Credential
@@ -17,6 +17,8 @@ class EnvironmentCredential(Credential):
 
     Attributes
     ----------
+    DEFAULT_VARIABLE_NAMES : tuple[str, ...]
+        Variables ``huggingface_hub`` reads, in its order.
     variable_names : tuple[str, ...]
         Variables read in order; the first non-empty one wins.
     store : TokenStore
@@ -28,7 +30,9 @@ class EnvironmentCredential(Credential):
         If ``variable_names`` is empty or contains an empty name.
     """
 
-    variable_names: tuple[str, ...] = ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN")
+    DEFAULT_VARIABLE_NAMES: ClassVar[tuple[str, ...]] = ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN")
+
+    variable_names: tuple[str, ...] = DEFAULT_VARIABLE_NAMES
     store: TokenStore = field(default_factory=TokenStore)
 
     def __post_init__(self) -> None:
