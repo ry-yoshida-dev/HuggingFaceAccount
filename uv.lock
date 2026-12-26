@@ -7,8 +7,11 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-19T09:49:25.889797Z"
+exclude-newer = "2026-12-19T12:11:27.797596Z"
 exclude-newer-span = "P7D"
+
+[options.exclude-newer-package]
+dataclass-initializer = false
 
 [[package]]
 name = "anyio"
@@ -119,10 +122,14 @@ wheels = [
 
 [[package]]
 name = "dataclass-initializer"
-version = "0.1.0"
-source = { git = "https://github.com/ry-yoshida-dev/DataclassInitializer.git#098d2020553ee63033df2eb523317ad6cd03c73c" }
+version = "0.2.0"
+source = { registry = "https://ry-yoshida-dev.github.io/python-index/simple/" }
 dependencies = [
     { name = "omegaconf" },
+]
+sdist = { url = "https://github.com/ry-yoshida-dev/DataclassInitializer/releases/download/v0.2.0/dataclass_initializer-0.2.0.tar.gz", hash = "sha256:e471548483a072163c7c70720b8d772d0e9f2d0b645a64b6333183fc1ac8ccb8" }
+wheels = [
+    { url = "https://github.com/ry-yoshida-dev/DataclassInitializer/releases/download/v0.2.0/dataclass_initializer-0.2.0-py3-none-any.whl", hash = "sha256:d241c87261b79e8d8381783d80c3af28aee506b7b3444673f8908ec7ce5fa90e" },
 ]
 
 [[package]]
@@ -236,7 +243,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "basedpyright", marker = "extra == 'dev'", specifier = ">=1.20" },
-    { name = "dataclass-initializer", marker = "extra == 'dev'", git = "https://github.com/ry-yoshida-dev/DataclassInitializer.git" },
+    { name = "dataclass-initializer", marker = "extra == 'dev'", specifier = ">=0.2.0", index = "https://ry-yoshida-dev.github.io/python-index/simple/" },
     { name = "httpx2", specifier = ">=2.0" },
     { name = "huggingface-hub", specifier = ">=2.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.13" },
