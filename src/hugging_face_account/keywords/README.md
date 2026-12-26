@@ -9,4 +9,4 @@ Keyword arguments of library calls taken from `HubSettings`, unpacked into the c
 | Component | Description |
 | --------- | ----------- |
 | [download.py](./download.py) | `DownloadKeywords`: token, endpoint, cache directory, and offline mode of `hf_hub_download` and `snapshot_download`. |
-| [pretrained.py](./pretrained.py) | `PretrainedKeywords`: token, cache directory, and offline mode of `from_pretrained`. |
+| [pretrained.py](./pretrained.py) | `PretrainedKeywords`: location, revision, token, cache directory, and offline mode of `from_pretrained`. |

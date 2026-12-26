@@ -6,10 +6,8 @@ from fake_hub import ACCOUNT_NAME, VALID_TOKEN, FakeHub
 
 from hugging_face_account import (
     AccessToken,
-    AnonymousCredential,
     BrowserLogin,
-    EnvironmentCredential,
-    GivenCredential,
+    CredentialSource,
     HubAccount,
     HubOfflineError,
     HubSettings,
@@ -17,7 +15,6 @@ from hugging_face_account import (
     LoginDeniedError,
     LoginExpiredError,
     LoginNotEffectiveError,
-    StoredCredential,
     TokenRejectedError,
     TokenStore,
 )
@@ -66,8 +63,8 @@ class TestHubAccountLogin:
     @pytest.mark.parametrize(
         "settings",
         [
-            HubSettings(endpoint=ENDPOINT, credential=AnonymousCredential()),
-            HubSettings(endpoint=ENDPOINT, credential=GivenCredential(AccessToken("hf_given"))),
+            HubSettings(endpoint=ENDPOINT, credential=CredentialSource.ANONYMOUS),
+            HubSettings(endpoint=ENDPOINT).with_token(AccessToken("hf_given")),
         ],
     )
     def test_login_the_credential_would_not_use_is_refused(self, hub: FakeHub, settings: HubSettings) -> None:
@@ -84,7 +81,7 @@ class TestHubAccountLogin:
         self, hub: FakeHub, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         account: HubAccount = HubAccount(
-            HubSettings(endpoint=ENDPOINT, credential=EnvironmentCredential()), transport=hub.transport
+            HubSettings(endpoint=ENDPOINT, credential=CredentialSource.ENVIRONMENT), transport=hub.transport
         )
         monkeypatch.setenv("HF_TOKEN", "hf_environment")
         with pytest.raises(LoginNotEffectiveError):
@@ -163,4 +160,4 @@ class TestHubAccountLogin:
         _ = account.log_in_with_token(AccessToken(VALID_TOKEN))
         assert account.log_out()
         assert account.identity() is None
-        assert HubSettings(credential=StoredCredential()).token() is None
+        assert HubSettings(credential=CredentialSource.STORED).token() is None

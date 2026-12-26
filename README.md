@@ -5,8 +5,8 @@
 `hugging_face_account` manages Hugging Face Hub access from inside a program instead of environment variables and
 global state. `HubSettings` holds the token source, endpoint, cache directory, and offline mode, and turns them into
 the typed arguments of each library call, so settings with different tokens, caches, or offline modes work side by
-side in one process; `HubConfig` is the same settings as a configuration file section, which names a token source
-but never a token. `HubAccount` tells which account a token belongs to, whether a repository can be downloaded or
+side in one process. The settings are a configuration file section as they are, which names a token source but
+never a token; a token the program holds is given at run time with `with_token`. `HubAccount` tells which account a token belongs to, whether a repository can be downloaded or
 needs a login or its owner's approval, and where an access request stands, and logs in with the browser or a token
 stored where `hf auth login` stores it. Importing the package loads neither `huggingface_hub` nor `transformers`.
 
@@ -14,22 +14,22 @@ stored where `hf auth login` stores it. Importing the package loads neither `hug
 | ---- | ----- | -------- | ----- | ------- |
 | `hf_hub_download`, `snapshot_download` | per call | per call | per call | per call (`local_files_only`) |
 | `HfApi` | per client | per client | not used | refused: every method sends requests |
-| `from_pretrained` of `transformers` | per call | `HF_ENDPOINT` only | per call | per call; `pretrained_location` sends no request at all |
+| `from_pretrained` of `transformers` | per call | `HF_ENDPOINT` only | per call | per call; `pretrained_keywords` gives the location too, offline a cached folder that sends no request |
 | `HubAccount` | per account | per account | not used | per account: nothing is sent |
 
-| Credential | Token sent |
-| ---------- | ---------- |
-| `EnvironmentCredential` (default) | `HF_TOKEN` or `HUGGING_FACE_HUB_TOKEN`, else the stored login, as `huggingface_hub` resolves it |
-| `StoredCredential` | The stored login of `hf auth login`; `HF_TOKEN` is ignored |
-| `GivenCredential` | A token the program holds |
-| `AnonymousCredential` | None |
+| Token source | Token sent |
+| ------------ | ---------- |
+| `CredentialSource.ENVIRONMENT` (default) | `HF_TOKEN` or `HUGGING_FACE_HUB_TOKEN` (`token_variable_names`), else the stored login, as `huggingface_hub` resolves it |
+| `CredentialSource.STORED` | The stored login of `hf auth login`; `HF_TOKEN` is ignored |
+| `CredentialSource.ANONYMOUS` | None |
+| `with_token(token)` | A token the program holds, replacing the source |
 
 Limits that belong to the libraries, not to this package:
 
 - `transformers` reads the endpoint only from `HF_ENDPOINT` when `huggingface_hub` is imported; `pretrained_keywords`
   raises `UnsupportedEndpointError` for any other endpoint instead of loading from the wrong Hub.
 - Offline, `from_pretrained(..., local_files_only=True)` still starts a background request converting a checkpoint
-  cached only as `pytorch_model.bin` to safetensors; `pretrained_location` passes the cached snapshot folder instead,
+  cached only as `pytorch_model.bin` to safetensors; `pretrained_keywords` passes the cached snapshot folder instead,
   which sends no request.
 - The stored login lives where `huggingface_hub` was told at import (`HF_HOME`, `HF_TOKEN_PATH`), one per process.
   Renewing a stored browser-login token close to expiry goes to the endpoint of `HF_ENDPOINT`, and never happens
@@ -48,16 +48,14 @@ uv add "hugging-face-account @ git+https://github.com/ry-yoshida-dev/HuggingFace
 Download with settings instead of `HF_TOKEN`, `HF_ENDPOINT`, `HF_HUB_CACHE`, or `HF_HUB_OFFLINE`:
 
 ```python
-from pathlib import Path
-
 import huggingface_hub
 
-from hugging_face_account import AccessToken, GivenCredential, HubSettings
+from hugging_face_account import AccessToken, HubSettings
 
-settings = HubSettings(cache_directory=Path("/data/hf-cache"))
+settings = HubSettings(cache_directory="/data/hf-cache")
 path = huggingface_hub.hf_hub_download(repo_id="owner/model", filename="config.json", **settings.download_keywords())
 
-ci = HubSettings(credential=GivenCredential(AccessToken.parse(secret_from_vault)), is_offline=True)
+ci = HubSettings(is_offline=True).with_token(AccessToken.parse(secret_from_vault))
 folder = huggingface_hub.snapshot_download("owner/model", **ci.download_keywords())
 ```
 
@@ -77,11 +75,8 @@ hub:
 ```python
 from dictconfig_handler import DictConfigHandler
 
-from hugging_face_account import HubConfig
-
-config = DictConfigHandler(cfg=cfg).build_dataclass(HubConfig, key="hub")
-settings = config.to_settings()
-from_vault = config.to_settings(credential=GivenCredential(AccessToken.parse(secret_from_vault)))
+settings = DictConfigHandler(cfg=cfg).build_dataclass(HubSettings, key="hub")
+from_vault = settings.with_token(AccessToken.parse(secret_from_vault))
 ```
 
 Load a `transformers` model, from the cache alone when offline, and manage repositories:
@@ -89,8 +84,7 @@ Load a `transformers` model, from the cache alone when offline, and manage repos
 ```python
 from transformers import AutoModel
 
-location = settings.pretrained_location("facebook/sam3", revision="main")
-model = AutoModel.from_pretrained(location, revision="main", **settings.pretrained_keywords())
+model = AutoModel.from_pretrained(**settings.pretrained_keywords("facebook/sam3", revision="main"))
 
 api = settings.api(library_name="model-downloader")
 api.create_repo("me/mirror", exist_ok=True)

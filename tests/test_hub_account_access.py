@@ -6,9 +6,8 @@ from hugging_face_account import (
     AccessStatus,
     AccessToken,
     AccountIdentity,
-    AnonymousCredential,
+    CredentialSource,
     Gating,
-    GivenCredential,
     HubAccount,
     HubOfflineError,
     HubSettings,
@@ -146,7 +145,7 @@ class TestHubAccountAccess:
 
     def test_identity_tells_no_token_and_refused_tokens(self, hub: FakeHub, now: list[float]) -> None:
         assert self._account(hub, now).identity() is None
-        given: HubSettings = HubSettings(endpoint="https://hub.test", credential=GivenCredential(AccessToken("hf_bad")))
+        given: HubSettings = HubSettings(endpoint="https://hub.test").with_token(AccessToken("hf_bad"))
         with pytest.raises(TokenRejectedError):
             _ = self._account(hub, now, given).identity()
         hub.is_unreachable = True
@@ -155,7 +154,7 @@ class TestHubAccountAccess:
 
     def test_anonymous_settings_send_no_token_although_logged_in(self, hub: FakeHub, now: list[float]) -> None:
         self._log_in()
-        anonymous: HubSettings = HubSettings(endpoint="https://hub.test", credential=AnonymousCredential())
+        anonymous: HubSettings = HubSettings(endpoint="https://hub.test", credential=CredentialSource.ANONYMOUS)
         assert self._account(hub, now, anonymous).access_to(GATED_REPOSITORY) is AccessStatus.LOGIN_NEEDED
         assert all("Authorization" not in request.headers for request in hub.requests)
 

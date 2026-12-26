@@ -1,9 +1,9 @@
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 from urllib.parse import urlsplit
 
-from .authentication import AccessToken, Credential, EnvironmentCredential
+from .authentication import AccessToken, CredentialSource, TokenStore
 from .errors import HubOfflineError, SnapshotNotCachedError, UnsupportedEndpointError
 from .keywords import DownloadKeywords, PretrainedKeywords
 from .repository_id import RepositoryId
@@ -21,7 +21,13 @@ class HubSettings:
     Nothing here writes ``os.environ`` or the module constants of ``huggingface_hub``, so settings of different
     tokens, caches, or offline modes are used side by side in one process. Every argument object gives the token as
     a string or ``False``, never ``None``, so the libraries never fall back to ``HF_TOKEN`` or the stored login
-    behind the credential.
+    behind the settings.
+
+    Every field is a plain value a YAML file holds (the credential source by its enum value, ``null`` for absent
+    values), so a configuration file section maps one-to-one onto the fields, e.g. with
+    ``DictConfigHandler(cfg=cfg).build_dataclass(HubSettings, key="hub")``. No token can be written in it: the
+    configuration names where the token comes from, and a token the program holds is given with ``with_token``,
+    which is kept out of ``repr`` and of every configuration.
 
     What the libraries take per call, and what stays one per process:
 
@@ -31,33 +37,45 @@ class HubSettings:
     ``hf_hub_download``               yes    yes       yes        yes (``local_files_only``)
     ``snapshot_download``             yes    yes       yes        yes (``local_files_only``)
     ``HfApi``                         yes    yes       no         no: refused by ``api`` while offline
-    ``from_pretrained``               yes    no        yes        yes, best with ``pretrained_location``
+    ``from_pretrained``               yes    no        yes        yes, from ``pretrained_keywords``
     ================================  =====  ========  =========  =======================================
 
     Attributes
     ----------
-    credential : Credential
+    DEFAULT_TOKEN_VARIABLE_NAMES : tuple[str, ...]
+        Variables ``huggingface_hub`` reads, in its order.
+    credential : CredentialSource
         Where the token comes from; by default ``HF_TOKEN`` or ``HUGGING_FACE_HUB_TOKEN``, else the stored login of
-        ``hf auth login``, as ``huggingface_hub`` itself resolves it.
+        ``hf auth login``, as ``huggingface_hub`` itself resolves it. A token given with ``with_token`` replaces it.
+    token_variable_names : tuple[str, ...]
+        Environment variables read in order with ``credential`` ``ENVIRONMENT``, e.g. a variable a CI secret is
+        exposed as; ignored by the other sources.
     endpoint : str | None
         Base URL of the Hub, such as a mirror, without a trailing ``/``; ``None`` for the one of ``HF_ENDPOINT``,
         ``https://huggingface.co`` by default.
-    cache_directory : Path | None
+    cache_directory : str | None
         Hugging Face cache downloads are kept in; ``None`` for the one of ``HF_HUB_CACHE``, shared with
         ``transformers`` and the CLI.
     is_offline : bool
-        Whether only the cache is read and no request is sent.
+        Whether only caches are read and no request is sent, by every download these settings drive.
 
     Raises
     ------
     ValueError
-        If ``endpoint`` is not an absolute HTTP(S) URL.
+        If ``endpoint`` is not an absolute HTTP(S) URL, ``cache_directory`` is blank, or ``token_variable_names`` is
+        empty or contains an empty name.
     """
 
-    credential: Credential = field(default_factory=EnvironmentCredential)
+    DEFAULT_TOKEN_VARIABLE_NAMES: ClassVar[tuple[str, ...]] = ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN")
+
+    credential: CredentialSource = CredentialSource.ENVIRONMENT
+    token_variable_names: tuple[str, ...] = DEFAULT_TOKEN_VARIABLE_NAMES
     endpoint: str | None = None
-    cache_directory: Path | None = None
+    cache_directory: str | None = None
     is_offline: bool = False
+    # A token the program holds, set only by ``with_token`` on a copy, which shadows this class-level default. It is
+    # not a dataclass field, so no constructor, configuration, ``repr``, comparison, or serialization carries it.
+    _given_token: ClassVar[AccessToken | None] = None
 
     def __post_init__(self) -> None:
         if self.endpoint is not None:
@@ -65,6 +83,10 @@ class HubSettings:
             if parts.scheme not in ("http", "https") or not parts.netloc:
                 raise ValueError(f"endpoint must be an absolute HTTP(S) URL. got {self.endpoint!r}")
             object.__setattr__(self, "endpoint", self.endpoint.rstrip("/"))
+        if self.cache_directory is not None and not self.cache_directory.strip():
+            raise ValueError("cache_directory must not be blank; use None for the default cache.")
+        if not self.token_variable_names or not all(self.token_variable_names):
+            raise ValueError(f"token_variable_names must be non-empty names. got {self.token_variable_names}")
 
     @property
     def resolved_endpoint(self) -> str:
@@ -82,34 +104,91 @@ class HubSettings:
 
         return constants.ENDPOINT.rstrip("/")
 
+    @property
+    def cache_path(self) -> Path | None:
+        """
+        Hugging Face cache downloads are kept in, as a path.
+
+        Returns
+        -------
+        Path | None
+            ``cache_directory`` with ``~`` expanded, or ``None`` for the one of ``HF_HUB_CACHE``.
+        """
+        return None if self.cache_directory is None else Path(self.cache_directory).expanduser()
+
+    @property
+    def is_login_effective(self) -> bool:
+        """
+        Whether logging in or out changes the token these settings send.
+
+        Returns
+        -------
+        bool
+            False for a token given with ``with_token``, otherwise as ``credential`` tells.
+        """
+        return self._given_token is None and self.credential.is_login_effective(self.token_variable_names)
+
     def token(self) -> AccessToken | None:
         """
         Resolve the token the settings send now.
 
-        A stored browser-login token close to expiry is renewed first, unless the settings are offline.
+        A token given with ``with_token`` is sent as it is; otherwise ``credential`` is read, renewing a stored
+        browser-login token close to expiry first, unless the settings are offline.
 
         Returns
         -------
         AccessToken | None
             ``None`` when requests go without a token.
-        """
-        return self.credential.resolve(is_refreshed=not self.is_offline)
 
-    def with_offline(self, is_offline: bool) -> "HubSettings":
+        Raises
+        ------
+        ValueError
+            If a token environment variable holds whitespace inside the token.
         """
-        Copy the settings, offline or online.
+        if self._given_token is not None:
+            return self._given_token
+        return self.credential.resolve(self.token_variable_names, TokenStore(), is_refreshed=not self.is_offline)
+
+    def with_token(self, token: AccessToken) -> "HubSettings":
+        """
+        Copy the settings, sending a token the program holds, e.g. from its own secret storage.
+
+        The stored login and the environment variables are then ignored, and logging in or out changes nothing. The
+        token is not a field: it stays out of ``repr``, comparisons, and anything written from the fields, so the copy
+        compares equal to these settings, and ``dataclasses.replace`` of the copy drops it; copy with
+        ``with_offline``, or call ``with_token`` again.
 
         Parameters
         ----------
-        is_offline : bool
-            Whether only the cache is read.
+        token : AccessToken
+            Token sent with every request.
 
         Returns
         -------
         HubSettings
             A copy; these settings are left unchanged.
         """
-        return replace(self, is_offline=is_offline)
+        copy: HubSettings = replace(self)
+        object.__setattr__(copy, "_given_token", token)
+        return copy
+
+    def with_offline(self, is_offline: bool) -> "HubSettings":
+        """
+        Copy the settings, offline or online, keeping a token given with ``with_token``.
+
+        Parameters
+        ----------
+        is_offline : bool
+            Whether only caches are read.
+
+        Returns
+        -------
+        HubSettings
+            A copy; these settings are left unchanged.
+        """
+        copy: HubSettings = replace(self, is_offline=is_offline)
+        object.__setattr__(copy, "_given_token", self._given_token)
+        return copy
 
     def download_keywords(self) -> DownloadKeywords:
         """
@@ -123,73 +202,68 @@ class HubSettings:
         return DownloadKeywords(
             token=self._token_argument(),
             endpoint=self.endpoint,
-            cache_dir=self.cache_directory,
+            cache_dir=self.cache_path,
             local_files_only=self.is_offline,
         )
 
-    def pretrained_keywords(self) -> PretrainedKeywords:
+    def pretrained_keywords(self, name_or_path: str, *, revision: str | None = None) -> PretrainedKeywords:
         """
-        Arguments of ``from_pretrained`` of ``transformers``.
+        Every argument of ``from_pretrained`` of ``transformers`` these settings decide, the location included.
 
-        Offline, ``local_files_only`` keeps the files from being downloaded, but ``transformers`` may still start a
-        background request converting a checkpoint cached only as ``pytorch_model.bin`` to safetensors; pass
-        ``pretrained_location`` as the model to send no request at all.
-
-        Returns
-        -------
-        PretrainedKeywords
-            ``token``, ``cache_dir``, and ``local_files_only``.
-
-        Raises
-        ------
-        UnsupportedEndpointError
-            If ``endpoint`` differs from the one of ``HF_ENDPOINT``, which ``transformers`` would use instead.
-        """
-        if self.endpoint is not None:
-            from huggingface_hub import constants
-
-            if self.endpoint != constants.ENDPOINT.rstrip("/"):
-                raise UnsupportedEndpointError(
-                    f"transformers downloads from {constants.ENDPOINT}, set by HF_ENDPOINT before huggingface_hub "
-                    + f"is imported, and cannot use {self.endpoint} per call."
-                )
-        return PretrainedKeywords(
-            token=self._token_argument(),
-            cache_dir=self.cache_directory,
-            local_files_only=self.is_offline,
-        )
-
-    def pretrained_location(self, name_or_path: str, *, revision: str | None = None) -> str:
-        """
-        Choose what to pass as the model to ``from_pretrained``.
-
-        Offline, a repository id becomes its snapshot folder in the cache, so ``transformers`` loads a local folder
-        and sends no request at all; online, or for a path that exists, ``name_or_path`` is returned unchanged.
+        A path naming an existing folder is loaded from that folder. Offline, a repository id becomes its snapshot
+        folder in the cache, so ``transformers`` loads a local folder and sends no request at all, not even the
+        background request converting a checkpoint cached only as ``pytorch_model.bin`` to safetensors. Online, the
+        repository id is passed with ``revision``.
 
         Parameters
         ----------
         name_or_path : str
             Repository id, such as ``"facebook/sam3"``, or a local folder.
         revision : str | None
-            Branch, tag, or commit hash of the repository; ``None`` for ``main``.
+            Branch, tag, or commit hash of the repository; ``None`` for ``main``. Not used for local folders.
 
         Returns
         -------
-        str
-            Repository id or folder.
+        PretrainedKeywords
+            ``pretrained_model_name_or_path``, ``revision``, ``token``, ``cache_dir``, and ``local_files_only``, to
+            unpack into ``from_pretrained``.
 
         Raises
         ------
         ValueError
-            If ``name_or_path`` is empty.
+            If ``name_or_path`` or ``revision`` is blank.
         SnapshotNotCachedError
             If the settings are offline and the revision is not completely in the cache.
+        UnsupportedEndpointError
+            If a repository is downloaded online while ``endpoint`` differs from the one of ``HF_ENDPOINT``, which
+            ``transformers`` would use instead.
         """
-        if not name_or_path:
-            raise ValueError("name_or_path must not be empty.")
-        if not self.is_offline or Path(name_or_path).exists():
-            return name_or_path
-        return str(self.local_snapshot(name_or_path, revision=revision))
+        if not name_or_path.strip():
+            raise ValueError("name_or_path must not be blank.")
+        if revision is not None and not revision.strip():
+            raise ValueError("revision must not be blank; use None for main.")
+        folder: Path = Path(name_or_path).expanduser()
+        location: str
+        if folder.is_dir():
+            location = str(folder)
+        elif self.is_offline:
+            location = str(self.local_snapshot(name_or_path, revision=revision))
+        else:
+            self._require_transformers_endpoint()
+            return PretrainedKeywords(
+                pretrained_model_name_or_path=name_or_path,
+                revision=revision or "main",
+                token=self._token_argument(),
+                cache_dir=self.cache_path,
+                local_files_only=False,
+            )
+        return PretrainedKeywords(
+            pretrained_model_name_or_path=location,
+            revision="main",
+            token=self._token_argument(),
+            cache_dir=self.cache_path,
+            local_files_only=True,
+        )
 
     def local_snapshot(
         self,
@@ -231,7 +305,7 @@ class HubSettings:
                 repository_id,
                 repo_type=repository_type.value,
                 revision=revision,
-                cache_dir=self.cache_directory,
+                cache_dir=self.cache_path,
                 local_files_only=True,
             )
         except LocalEntryNotFoundError as error:
@@ -274,6 +348,17 @@ class HubSettings:
             library_name=library_name,
             library_version=library_version,
         )
+
+    def _require_transformers_endpoint(self) -> None:
+        if self.endpoint is None:
+            return
+        from huggingface_hub import constants
+
+        if self.endpoint != constants.ENDPOINT.rstrip("/"):
+            raise UnsupportedEndpointError(
+                f"transformers downloads from {constants.ENDPOINT}, set by HF_ENDPOINT before huggingface_hub "
+                + f"is imported, and cannot use {self.endpoint} per call."
+            )
 
     def _token_argument(self) -> str | bool:
         token: AccessToken | None = self.token()

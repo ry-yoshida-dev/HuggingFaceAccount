@@ -1,3 +1,4 @@
+import dataclasses
 import os
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -6,19 +7,19 @@ from pathlib import Path
 
 import huggingface_hub
 import pytest
+from dataclass_initializer import DataclassInitializer
 from huggingface_hub import constants
 from huggingface_hub.errors import LocalEntryNotFoundError
-from recording_store import RecordingStore
+from omegaconf import OmegaConf
 
 from hugging_face_account import (
     AccessToken,
-    AnonymousCredential,
+    CredentialSource,
     DownloadKeywords,
-    GivenCredential,
     HubOfflineError,
     HubSettings,
+    PretrainedKeywords,
     SnapshotNotCachedError,
-    StoredCredential,
     TokenStore,
     UnsupportedEndpointError,
 )
@@ -50,6 +51,18 @@ def from_pretrained(
     return pretrained_model_name_or_path, token, cache_dir, local_files_only, revision, torch_dtype
 
 
+def recording_reads(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Record whether each read of the stored login may renew the token, with nobody logged in."""
+    reads: list[bool] = []
+
+    def read(_: TokenStore, *, is_refreshed: bool) -> AccessToken | None:
+        reads.append(is_refreshed)
+        return None
+
+    monkeypatch.setattr(TokenStore, "read", read)
+    return reads
+
+
 class TestHubSettings:
     """
     Settings reach the library calls only through their arguments.
@@ -60,11 +73,8 @@ class TestHubSettings:
 
     def test_download_keywords_carry_every_setting(self, tmp_path: Path) -> None:
         settings: HubSettings = HubSettings(
-            credential=GivenCredential(AccessToken("hf_given")),
-            endpoint="https://mirror.example/",
-            cache_directory=tmp_path,
-            is_offline=True,
-        )
+            endpoint="https://mirror.example/", cache_directory=str(tmp_path), is_offline=True
+        ).with_token(AccessToken("hf_given"))
         assert settings.endpoint == "https://mirror.example"
         assert settings.download_keywords() == DownloadKeywords(
             token="hf_given", endpoint="https://mirror.example", cache_dir=tmp_path, local_files_only=True
@@ -73,13 +83,13 @@ class TestHubSettings:
     def test_no_token_is_false_so_libraries_never_fall_back(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("HF_TOKEN", "hf_environment")
         TokenStore().save(AccessToken("hf_stored"), "laptop")
-        assert HubSettings(credential=AnonymousCredential()).download_keywords()["token"] is False
-        assert HubSettings(credential=StoredCredential()).download_keywords()["token"] == "hf_stored"
+        assert HubSettings(credential=CredentialSource.ANONYMOUS).download_keywords()["token"] is False
+        assert HubSettings(credential=CredentialSource.STORED).download_keywords()["token"] == "hf_stored"
         assert HubSettings().download_keywords()["token"] == "hf_environment"
 
     def test_hf_hub_download_reads_the_cache_of_the_settings_offline(self, tmp_path: Path) -> None:
         snapshot: Path = cache_repository(tmp_path / "cache")
-        offline: HubSettings = HubSettings(cache_directory=tmp_path / "cache", is_offline=True)
+        offline: HubSettings = HubSettings(cache_directory=str(tmp_path / "cache"), is_offline=True)
         path: str = huggingface_hub.hf_hub_download(
             repo_id=REPOSITORY, filename="config.json", **offline.download_keywords()
         )
@@ -92,11 +102,9 @@ class TestHubSettings:
     def test_offline_and_online_settings_do_not_interfere(self, tmp_path: Path) -> None:
         environment: dict[str, str] = dict(os.environ)
         is_offline_before: bool = constants.HF_HUB_OFFLINE
-        online: HubSettings = HubSettings(
-            credential=GivenCredential(AccessToken("hf_a")), cache_directory=tmp_path / "a"
-        )
+        online: HubSettings = HubSettings(cache_directory=str(tmp_path / "a")).with_token(AccessToken("hf_a"))
         offline: HubSettings = HubSettings(
-            credential=AnonymousCredential(), cache_directory=tmp_path / "b", is_offline=True
+            credential=CredentialSource.ANONYMOUS, cache_directory=str(tmp_path / "b"), is_offline=True
         )
         with ThreadPoolExecutor(max_workers=2) as executor:
             answers: list[DownloadKeywords] = list(executor.map(HubSettings.download_keywords, [online, offline] * 50))
@@ -110,17 +118,16 @@ class TestHubSettings:
         assert constants.HF_HUB_OFFLINE == is_offline_before
         assert dict(os.environ) == environment
 
-    def test_with_offline_copies(self) -> None:
-        settings: HubSettings = HubSettings()
+    def test_with_offline_copies_and_keeps_a_given_token(self) -> None:
+        settings: HubSettings = HubSettings().with_token(AccessToken("hf_given"))
         assert settings.with_offline(True).is_offline
+        assert settings.with_offline(True).token() == AccessToken("hf_given")
         assert not settings.is_offline
 
     def test_pretrained_keywords_fit_from_pretrained(self, tmp_path: Path) -> None:
-        settings: HubSettings = HubSettings(
-            credential=GivenCredential(AccessToken("hf_given")), cache_directory=tmp_path
-        )
+        settings: HubSettings = HubSettings(cache_directory=str(tmp_path)).with_token(AccessToken("hf_given"))
         load: Callable[..., object] = partial(from_pretrained, torch_dtype="float16")
-        assert load(REPOSITORY, revision="v1", **settings.pretrained_keywords()) == (
+        assert load(**settings.pretrained_keywords(REPOSITORY, revision="v1")) == (
             REPOSITORY,
             "hf_given",
             tmp_path,
@@ -128,44 +135,122 @@ class TestHubSettings:
             "v1",
             "float16",
         )
+        assert settings.pretrained_keywords(REPOSITORY)["revision"] == "main"
 
-    def test_pretrained_keywords_refuse_an_endpoint_transformers_cannot_use(self) -> None:
+    def test_pretrained_keywords_refuse_an_endpoint_transformers_cannot_use(self, tmp_path: Path) -> None:
         with pytest.raises(UnsupportedEndpointError):
-            _ = HubSettings(endpoint="https://mirror.example").pretrained_keywords()
-        assert HubSettings(endpoint=constants.ENDPOINT).pretrained_keywords()["local_files_only"] is False
+            _ = HubSettings(endpoint="https://mirror.example").pretrained_keywords(REPOSITORY)
+        assert HubSettings(endpoint=constants.ENDPOINT).pretrained_keywords(REPOSITORY)["local_files_only"] is False
+        local: PretrainedKeywords = HubSettings(endpoint="https://mirror.example").pretrained_keywords(str(tmp_path))
+        assert local["pretrained_model_name_or_path"] == str(tmp_path)
+
+    def test_local_folder_is_loaded_without_requests(self, tmp_path: Path) -> None:
+        keywords: PretrainedKeywords = HubSettings().pretrained_keywords(str(tmp_path), revision="v1")
+        assert keywords["pretrained_model_name_or_path"] == str(tmp_path)
+        assert keywords["local_files_only"]
+        assert keywords["revision"] == "main"
 
     def test_offline_pretrained_location_is_the_cached_snapshot(self, tmp_path: Path) -> None:
         snapshot: Path = cache_repository(tmp_path / "cache")
-        settings: HubSettings = HubSettings(cache_directory=tmp_path / "cache")
-        assert settings.pretrained_location(REPOSITORY) == REPOSITORY
-        assert settings.with_offline(True).pretrained_location(REPOSITORY) == str(snapshot)
-        assert settings.with_offline(True).pretrained_location(str(snapshot)) == str(snapshot)
+        settings: HubSettings = HubSettings(cache_directory=str(tmp_path / "cache"))
+        assert settings.pretrained_keywords(REPOSITORY)["pretrained_model_name_or_path"] == REPOSITORY
+        offline: PretrainedKeywords = settings.with_offline(True).pretrained_keywords(REPOSITORY)
+        assert offline["pretrained_model_name_or_path"] == str(snapshot)
+        assert offline["local_files_only"]
         assert settings.local_snapshot(REPOSITORY, revision=COMMIT_HASH) == snapshot
 
     def test_uncached_snapshot_is_told(self, tmp_path: Path) -> None:
         with pytest.raises(SnapshotNotCachedError):
-            _ = HubSettings(cache_directory=tmp_path, is_offline=True).pretrained_location(REPOSITORY)
+            _ = HubSettings(cache_directory=str(tmp_path), is_offline=True).pretrained_keywords(REPOSITORY)
         with pytest.raises(ValueError):
-            _ = HubSettings(cache_directory=tmp_path).local_snapshot("not/a/valid--id")
+            _ = HubSettings(cache_directory=str(tmp_path)).local_snapshot("not/a/valid--id")
+        with pytest.raises(ValueError, match="name_or_path"):
+            _ = HubSettings().pretrained_keywords(" ")
 
     def test_api_carries_token_and_endpoint_and_refuses_offline(self) -> None:
-        api: huggingface_hub.HfApi = HubSettings(
-            credential=GivenCredential(AccessToken("hf_given")), endpoint="https://mirror.example"
-        ).api(library_name="model-downloader")
+        api: huggingface_hub.HfApi = (
+            HubSettings(endpoint="https://mirror.example")
+            .with_token(AccessToken("hf_given"))
+            .api(library_name="model-downloader")
+        )
         assert api.token == "hf_given"
         assert api.endpoint == "https://mirror.example"
         assert api.library_name == "model-downloader"
-        assert HubSettings(credential=AnonymousCredential()).api().token is False
+        assert HubSettings(credential=CredentialSource.ANONYMOUS).api().token is False
         with pytest.raises(HubOfflineError):
             _ = HubSettings(is_offline=True).api()
 
-    def test_offline_settings_never_renew_the_stored_token(self) -> None:
-        store: RecordingStore = RecordingStore()
-        _ = HubSettings(credential=StoredCredential(store), is_offline=True).download_keywords()
-        _ = HubSettings(credential=StoredCredential(store)).download_keywords()
-        assert store.reads == [False, True]
+    def test_offline_settings_never_renew_the_stored_token(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        reads: list[bool] = recording_reads(monkeypatch)
+        _ = HubSettings(credential=CredentialSource.STORED, is_offline=True).download_keywords()
+        _ = HubSettings(credential=CredentialSource.STORED).download_keywords()
+        assert reads == [False, True]
 
     @pytest.mark.parametrize("endpoint", ["huggingface.co", "ftp://huggingface.co", "https://"])
     def test_invalid_endpoint_is_refused(self, endpoint: str) -> None:
         with pytest.raises(ValueError):
             _ = HubSettings(endpoint=endpoint)
+
+
+class TestHubSettingsSection:
+    """A configuration section builds the settings, names a token source but never a token, and fails early."""
+
+    def test_empty_section_takes_the_defaults(self) -> None:
+        assert DataclassInitializer.build(HubSettings, OmegaConf.create({})) == HubSettings()
+
+    def test_section_maps_one_to_one_onto_the_fields(self) -> None:
+        section: dict[str, object] = {
+            "credential": "stored",
+            "token_variable_names": ["HF_TOKEN"],
+            "endpoint": "https://mirror.example.com/",
+            "cache_directory": "/data/hf-cache",
+            "is_offline": True,
+        }
+        settings: HubSettings = DataclassInitializer.build(HubSettings, OmegaConf.create(section))
+        assert settings == HubSettings(
+            credential=CredentialSource.STORED,
+            token_variable_names=("HF_TOKEN",),
+            endpoint="https://mirror.example.com",
+            cache_directory="/data/hf-cache",
+            is_offline=True,
+        )
+        assert settings.cache_path == Path("/data/hf-cache")
+
+    def test_environment_source_reads_the_configured_variables(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("CI_HUB_TOKEN", "hf_from_ci")
+        settings: HubSettings = DataclassInitializer.build(
+            HubSettings, OmegaConf.create({"token_variable_names": ["CI_HUB_TOKEN"]})
+        )
+        assert settings.token() == AccessToken("hf_from_ci")
+
+    @pytest.mark.parametrize("key", ["token", "secret", "_given_token"])
+    def test_tokens_cannot_be_written_in_the_section(self, key: str) -> None:
+        with pytest.raises(ValueError, match="Unexpected keys"):
+            DataclassInitializer.build(HubSettings, OmegaConf.create({key: "hf_secret"}))
+
+    def test_a_given_token_is_kept_out_of_the_fields(self) -> None:
+        given: HubSettings = HubSettings().with_token(AccessToken("hf_from_vault"))
+        assert "hf_from_vault" not in repr(given)
+        assert "hf_from_vault" not in str(dataclasses.asdict(given))
+        assert given.token() == AccessToken("hf_from_vault")
+
+    def test_a_given_source_cannot_be_configured(self) -> None:
+        with pytest.raises(ValueError, match="given"):
+            DataclassInitializer.build(HubSettings, OmegaConf.create({"credential": "given"}))
+
+    def test_values_of_another_type_are_refused(self) -> None:
+        with pytest.raises(TypeError, match="is_offline"):
+            DataclassInitializer.build(HubSettings, OmegaConf.create({"is_offline": "yes"}))
+
+    @pytest.mark.parametrize(
+        ("section", "message"),
+        [
+            ({"endpoint": "mirror.example.com"}, "endpoint"),
+            ({"cache_directory": " "}, "cache_directory"),
+            ({"token_variable_names": []}, "token_variable_names"),
+            ({"token_variable_names": [""]}, "token_variable_names"),
+        ],
+    )
+    def test_invalid_values_fail_when_the_section_is_built(self, section: dict[str, object], message: str) -> None:
+        with pytest.raises(ValueError, match=message):
+            DataclassInitializer.build(HubSettings, OmegaConf.create(section))

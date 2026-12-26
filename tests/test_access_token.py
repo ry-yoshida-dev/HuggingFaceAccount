@@ -1,6 +1,6 @@
 import pytest
 
-from hugging_face_account import AccessToken, GivenCredential, HubSettings
+from hugging_face_account import AccessToken, HubSettings
 
 
 class TestAccessToken:
@@ -10,7 +10,7 @@ class TestAccessToken:
         token: AccessToken = AccessToken("hf_secret")
         assert "hf_secret" not in repr(token)
         assert "hf_secret" not in str(token)
-        assert "hf_secret" not in repr(HubSettings(credential=GivenCredential(token)))
+        assert "hf_secret" not in repr(HubSettings().with_token(token))
 
     def test_pasted_token_is_stripped(self) -> None:
         assert AccessToken.parse("  hf_secret\n").secret == "hf_secret"

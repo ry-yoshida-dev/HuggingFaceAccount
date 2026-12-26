@@ -546,10 +546,9 @@ class HubAccount:
             raise HubOfflineError("The settings are offline, so the Hub is not asked.")
 
     def _require_effective_login(self) -> None:
-        if not self._settings.credential.is_login_effective:
+        if not self._settings.is_login_effective:
             raise LoginNotEffectiveError(
-                f"{type(self._settings.credential).__name__} does not use the stored login, so logging in or out "
-                + "would not change the token of these settings."
+                "the settings do not send the token of the stored login, so logging in or out would not change it."
             )
 
     def _client_id(self) -> str:
