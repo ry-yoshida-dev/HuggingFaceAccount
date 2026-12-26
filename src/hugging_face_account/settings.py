@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from .authentication import AccessToken, Credential, StoredCredential
+from .authentication import AccessToken, Credential, EnvironmentCredential
 from .errors import HubOfflineError, SnapshotNotCachedError, UnsupportedEndpointError
 from .keywords import DownloadKeywords, PretrainedKeywords
 from .repository_id import RepositoryId
@@ -37,7 +37,8 @@ class HubSettings:
     Attributes
     ----------
     credential : Credential
-        Where the token comes from; the stored login of ``hf auth login`` by default.
+        Where the token comes from; by default ``HF_TOKEN`` or ``HUGGING_FACE_HUB_TOKEN``, else the stored login of
+        ``hf auth login``, as ``huggingface_hub`` itself resolves it.
     endpoint : str | None
         Base URL of the Hub, such as a mirror, without a trailing ``/``; ``None`` for the one of ``HF_ENDPOINT``,
         ``https://huggingface.co`` by default.
@@ -53,7 +54,7 @@ class HubSettings:
         If ``endpoint`` is not an absolute HTTP(S) URL.
     """
 
-    credential: Credential = field(default_factory=StoredCredential)
+    credential: Credential = field(default_factory=EnvironmentCredential)
     endpoint: str | None = None
     cache_directory: Path | None = None
     is_offline: bool = False

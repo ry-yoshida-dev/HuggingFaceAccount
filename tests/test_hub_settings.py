@@ -74,7 +74,8 @@ class TestHubSettings:
         monkeypatch.setenv("HF_TOKEN", "hf_environment")
         TokenStore().save(AccessToken("hf_stored"), "laptop")
         assert HubSettings(credential=AnonymousCredential()).download_keywords()["token"] is False
-        assert HubSettings().download_keywords()["token"] == "hf_stored"
+        assert HubSettings(credential=StoredCredential()).download_keywords()["token"] == "hf_stored"
+        assert HubSettings().download_keywords()["token"] == "hf_environment"
 
     def test_hf_hub_download_reads_the_cache_of_the_settings_offline(self, tmp_path: Path) -> None:
         snapshot: Path = cache_repository(tmp_path / "cache")

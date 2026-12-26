@@ -18,8 +18,8 @@ stored where `hf auth login` stores it. Importing the package loads neither `hug
 
 | Credential | Token sent |
 | ---------- | ---------- |
-| `StoredCredential` (default) | The stored login of `hf auth login`; `HF_TOKEN` is ignored |
-| `EnvironmentCredential` | `HF_TOKEN` or `HUGGING_FACE_HUB_TOKEN`, else the stored login |
+| `EnvironmentCredential` (default) | `HF_TOKEN` or `HUGGING_FACE_HUB_TOKEN`, else the stored login, as `huggingface_hub` resolves it |
+| `StoredCredential` | The stored login of `hf auth login`; `HF_TOKEN` is ignored |
 | `GivenCredential` | A token the program holds |
 | `AnonymousCredential` | None |
 
