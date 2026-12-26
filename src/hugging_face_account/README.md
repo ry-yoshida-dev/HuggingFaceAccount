@@ -11,7 +11,7 @@ some settings: identity, access to repositories, and login.
 | --------- | ----------- |
 | [settings.py](./settings.py) | `HubSettings`: token source, endpoint, cache directory, and offline mode, a configuration file section as it is, turned into download and `from_pretrained` arguments, an `HfApi`, or a cached snapshot folder; a token the program holds is given at run time. |
 | [account.py](./account.py) | `HubAccount`: identity, access to repositories, access requests, gating, token and browser login, and logout, remembering an unreachable Hub for a while. |
-| [account_identity.py](./account_identity.py) | `AccountIdentity`: account name, organizations, and token of a `whoami` answer. |
+| [account_identity.py](./account_identity.py) | `AccountIdentity`: account name and token name of a `whoami` answer. |
 | [repository_type.py](./repository_type.py) | `RepositoryType`: model, dataset, or Space, and the Hub API collection listing each. |
 | [repository_id.py](./repository_id.py) | `RepositoryId`: validation of repository ids. |
 | [access/](./access/README.md) | Whether a repository can be downloaded, where an access request stands, and how it is gated. |

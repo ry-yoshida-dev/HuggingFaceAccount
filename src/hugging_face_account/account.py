@@ -2,28 +2,29 @@ import time
 from collections.abc import Callable
 from threading import Lock
 from types import TracebackType
-from typing import ClassVar, Self
+from typing import TYPE_CHECKING, ClassVar, Self
 
 import httpx2
 
 from .access import AccessRequest, AccessStatus, Gating
 from .account_identity import AccountIdentity
-from .authentication import AccessToken, BrowserLogin, TokenGrant, TokenStore
+from .authentication import AccessToken, BrowserLogin, TokenStore
 from .errors import (
     HubOfflineError,
     HubResponseError,
     HubUnreachableError,
-    LoginCancelledError,
-    LoginDeniedError,
-    LoginExpiredError,
     LoginNotEffectiveError,
     RepositoryAccessError,
     TokenRejectedError,
+    UnsupportedEndpointError,
 )
-from .hub_api import AccessCheck, AccessOutcome, DevicePoll, DevicePollStatus, HubApiClient
+from .hub_api import AccessCheck, AccessOutcome, HubApiClient
 from .repository_id import RepositoryId
 from .repository_type import RepositoryType
 from .settings import HubSettings
+
+if TYPE_CHECKING:
+    from huggingface_hub.utils._oauth_device import OAuthTokenResponse
 
 
 class HubAccount:
@@ -36,13 +37,13 @@ class HubAccount:
     asked about access again for ``unreachable_retry_seconds``; logging in and asking the identity always try.
 
     A login is stored where ``hf auth login`` stores it, so the Hugging Face CLI and libraries use it too, and is only
-    allowed when the credential of the settings reads that login. Logging in with the browser follows the device
-    code flow of ``hf auth login`` (RFC 8628) against the endpoint of the settings. Thread-safe.
+    allowed when the credential of the settings reads that login. The device code flow of a browser login is run by
+    ``huggingface_hub``, with its own HTTP client and timeout (``HF_HUB_DOWNLOAD_TIMEOUT``) and only against the
+    endpoint of ``HF_ENDPOINT``, so settings of another endpoint cannot log in with the browser. Thread-safe.
     """
 
     DEFAULT_TIMEOUT_SECONDS: ClassVar[float] = 10.0
     DEFAULT_UNREACHABLE_RETRY_SECONDS: ClassVar[float] = 60.0
-    SLOW_DOWN_SECONDS: ClassVar[float] = 5.0
     USER_AGENT: ClassVar[str] = "hugging-face-account"
     REQUEST_WORDINGS: ClassVar[tuple[tuple[str, AccessRequest], ...]] = (
         ("awaiting a review", AccessRequest.PENDING),
@@ -57,7 +58,6 @@ class HubAccount:
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         unreachable_retry_seconds: float = DEFAULT_UNREACHABLE_RETRY_SECONDS,
         token_store: TokenStore | None = None,
-        oauth_client_id: str | None = None,
         transport: httpx2.BaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -74,31 +74,25 @@ class HubAccount:
             How long a Hub found unreachable is not asked about access again.
         token_store : TokenStore | None
             Stored login written by logging in and out; the one of ``hf auth login`` by default.
-        oauth_client_id : str | None
-            OAuth client of browser logins; the one of the Hugging Face CLI (``HF_DEVICE_CODE_OAUTH_CLIENT_ID``) by
-            default.
         transport : httpx2.BaseTransport | None
-            Transport sending the requests, such as a mock in tests; the network by default.
+            Transport sending the requests except those of the device code flow, such as a mock in tests; the network
+            by default.
         clock : Callable[[], float]
-            Monotonic clock in seconds, for the unreachable period and the deadline of browser logins.
+            Monotonic clock in seconds, for the unreachable period.
 
         Raises
         ------
         ValueError
-            If ``timeout_seconds`` is not positive, ``unreachable_retry_seconds`` is negative, or
-            ``oauth_client_id`` is empty.
+            If ``timeout_seconds`` is not positive or ``unreachable_retry_seconds`` is negative.
         """
         if unreachable_retry_seconds < 0:
             raise ValueError(f"unreachable_retry_seconds must not be negative. got {unreachable_retry_seconds}")
-        if oauth_client_id is not None and not oauth_client_id:
-            raise ValueError("oauth_client_id must not be empty.")
         self._settings: HubSettings = settings
         self._client: HubApiClient = HubApiClient(
             settings.resolved_endpoint, timeout_seconds=timeout_seconds, user_agent=self.USER_AGENT, transport=transport
         )
         self._unreachable_retry_seconds: float = unreachable_retry_seconds
         self._token_store: TokenStore = TokenStore() if token_store is None else token_store
-        self._oauth_client_id: str | None = oauth_client_id
         self._clock: Callable[[], float] = clock
         self._lock: Lock = Lock()
         self._granted: set[tuple[str | None, RepositoryType, str]] = set()
@@ -368,9 +362,11 @@ class HubAccount:
         Raises
         ------
         HubOfflineError
-            If the settings are offline.
+            If the settings, or ``huggingface_hub`` for the whole process, are offline.
         LoginNotEffectiveError
             If the credential of the settings does not read the stored login.
+        UnsupportedEndpointError
+            If the endpoint of the settings differs from the one of ``HF_ENDPOINT``, which the login would go to.
         HubUnreachableError
             If the Hub cannot be reached.
         HubResponseError
@@ -378,7 +374,8 @@ class HubAccount:
         """
         self._require_online()
         self._require_effective_login()
-        login: BrowserLogin = self._reach(lambda: self._client.request_device_code(self._client_id(), self._clock))
+        self._require_browser_login_endpoint()
+        login: BrowserLogin = self._reach(BrowserLogin.request)
         with self._lock:
             self._pending_logins.add(login)
         return login
@@ -387,8 +384,9 @@ class HubAccount:
         """
         Wait until the user approves the code on the website, then store the login.
 
-        Blocks for up to the lifetime of the code, about fifteen minutes, or until the login is cancelled. Network
-        failures while waiting do not end the wait.
+        Blocks for up to the lifetime of the code, about fifteen minutes. A cancelled login ends when the Hub next
+        answers that the approval is pending, usually within the five seconds between polls. Network failures while
+        waiting do not end the wait.
 
         Parameters
         ----------
@@ -405,9 +403,9 @@ class HubAccount:
         ValueError
             If the login was not started by this account or is already finished.
         HubOfflineError
-            If the settings are offline.
+            If the settings, or ``huggingface_hub`` for the whole process, are offline.
         LoginCancelledError
-            If the login was cancelled.
+            If the login was cancelled; nothing is stored, even when the user approved it meanwhile.
         LoginDeniedError
             If the user denied the request on the website.
         LoginExpiredError
@@ -417,20 +415,24 @@ class HubAccount:
         HubUnreachableError
             If the Hub cannot be reached once the token is issued.
         HubResponseError
-            If the Hub answers with an unexpected OAuth error.
+            If the Hub answers with an unexpected OAuth error or without a usable token.
         """
         with self._lock:
             if login not in self._pending_logins:
                 raise ValueError(f"No login of this account is waiting for the code {login.user_code}.")
         try:
             self._require_online()
-            return self._store_grant(self._wait_for_grant(login))
+            return self._store_issued_token(login.wait_for_token())
         finally:
             with self._lock:
                 self._pending_logins.discard(login)
 
     def cancel_browser_logins(self) -> None:
-        """Stop waiting for every browser login of this account, e.g. when the program quits; safe from any thread."""
+        """
+        Stop waiting for every browser login of this account, e.g. when the program quits; safe from any thread.
+
+        Returns at once; each wait ends when the Hub next answers its poll.
+        """
         with self._lock:
             logins: tuple[BrowserLogin, ...] = tuple(self._pending_logins)
         for login in logins:
@@ -455,38 +457,20 @@ class HubAccount:
         self._require_effective_login()
         return self._token_store.remove_active()
 
-    def _wait_for_grant(self, login: BrowserLogin) -> TokenGrant:
-        interval: float = login.interval_seconds
-        client_id: str = self._client_id()
-        while True:
-            if login.is_cancelled:
-                raise LoginCancelledError("The login was cancelled.")
-            if self._clock() >= login.deadline:
-                raise LoginExpiredError("The login code expired. Log in again.")
-            poll: DevicePoll = self._client.poll_device_token(login, client_id)
-            match poll.status:
-                case DevicePollStatus.GRANTED if poll.grant is not None:
-                    return poll.grant
-                case DevicePollStatus.PENDING | DevicePollStatus.TRANSIENT:
-                    pass
-                case DevicePollStatus.SLOW_DOWN:
-                    interval += self.SLOW_DOWN_SECONDS
-                case DevicePollStatus.EXPIRED:
-                    raise LoginExpiredError("The login code expired. Log in again.")
-                case DevicePollStatus.DENIED:
-                    raise LoginDeniedError("The login was denied on Hugging Face.")
-                case DevicePollStatus.FAILED | DevicePollStatus.GRANTED:
-                    raise HubResponseError(f"Hugging Face ended the login: {poll.message}")
-            if login.wait(min(interval, max(login.deadline - self._clock(), 0.0))):
-                raise LoginCancelledError("The login was cancelled.")
-
-    def _store_grant(self, grant: TokenGrant) -> AccountIdentity:
-        identity: AccountIdentity = self._identity_of(grant.access_token)
-        expires_at: int | None = (
-            None if grant.expires_in_seconds is None else int(time.time()) + grant.expires_in_seconds
-        )
+    def _store_issued_token(self, response: "OAuthTokenResponse") -> AccountIdentity:
+        refresh_secret: str | None = response.get("refresh_token")
+        lifetime_seconds: int | None = response.get("expires_in")
+        try:
+            token: AccessToken = AccessToken(response.get("access_token", ""))
+            refresh_token: AccessToken | None = AccessToken(refresh_secret) if refresh_secret else None
+        except ValueError as error:
+            raise HubResponseError("Hugging Face ended the login without a usable token.") from error
+        identity: AccountIdentity = self._identity_of(token)
         self._token_store.save(
-            grant.access_token, identity.stored_token_name, refresh_token=grant.refresh_token, expires_at=expires_at
+            token,
+            identity.stored_token_name,
+            refresh_token=refresh_token,
+            expires_at=int(time.time()) + lifetime_seconds if lifetime_seconds else None,
         )
         return identity
 
@@ -551,9 +535,11 @@ class HubAccount:
                 "the settings do not send the token of the stored login, so logging in or out would not change it."
             )
 
-    def _client_id(self) -> str:
-        if self._oauth_client_id is not None:
-            return self._oauth_client_id
+    def _require_browser_login_endpoint(self) -> None:
         from huggingface_hub import constants
 
-        return constants.DEVICE_CODE_OAUTH_CLIENT_ID
+        if self._settings.resolved_endpoint != constants.ENDPOINT.rstrip("/"):
+            raise UnsupportedEndpointError(
+                f"browser logins go to {constants.ENDPOINT}, set by HF_ENDPOINT before huggingface_hub is imported, "
+                + f"and cannot use {self._settings.resolved_endpoint}; log in with a token instead."
+            )

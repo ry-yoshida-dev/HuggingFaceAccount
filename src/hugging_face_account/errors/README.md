@@ -17,5 +17,5 @@ Errors raised by settings and accounts.
 | [login_denied.py](./login_denied.py) | `LoginDeniedError`: the user denied a browser login. |
 | [login_expired.py](./login_expired.py) | `LoginExpiredError`: a browser login code expired. |
 | [login_cancelled.py](./login_cancelled.py) | `LoginCancelledError`: waiting for a browser login was cancelled. |
-| [endpoint.py](./endpoint.py) | `UnsupportedEndpointError`: a library cannot use the endpoint of the settings. |
+| [endpoint.py](./endpoint.py) | `UnsupportedEndpointError`: a library or a browser login cannot use the endpoint of the settings. |
 | [not_cached.py](./not_cached.py) | `SnapshotNotCachedError`: a revision is not completely in the cache. |

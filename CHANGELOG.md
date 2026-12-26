@@ -5,6 +5,27 @@ All notable changes are recorded here. The format follows
 [Semantic Versioning](https://semver.org/); before 1.0.0, a minor version may break
 the API.
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking:** `HubAccount` runs browser logins with the device code flow of `huggingface_hub` instead of its own:
+  - `start_browser_login` raises `UnsupportedEndpointError` when the endpoint of the settings is not the one of
+    `HF_ENDPOINT`, the only one that flow can ask.
+  - A cancelled login ends at the next poll the Hub answers, about five seconds, instead of at once.
+  - `transport`, `clock`, and `timeout_seconds` no longer apply to the device code requests, which go through the HTTP
+    client of `huggingface_hub` and wait at most `HF_HUB_DOWNLOAD_TIMEOUT`; `HF_HUB_OFFLINE` refuses them with
+    `HubOfflineError`.
+  - The lifetime of the code is counted from `finish_browser_login`; the Hub still ends an expired code.
+
+### Removed
+
+- **Breaking:** `AccountIdentity.full_name`, `organizations`, and `token_role`.
+- **Breaking:** the `oauth_client_id` argument of `HubAccount`, whose client is `HF_DEVICE_CODE_OAUTH_CLIENT_ID`, and
+  `HubAccount.SLOW_DOWN_SECONDS`.
+- **Breaking:** `BrowserLogin.device_code`, `interval_seconds`, `deadline`, and `wait`; `device` holds the answer of
+  the Hub.
+
 ## [0.2.1] - 2026-12-27
 
 ### Fixed

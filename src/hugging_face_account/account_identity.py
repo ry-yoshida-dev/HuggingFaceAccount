@@ -10,14 +10,8 @@ class AccountIdentity:
     ----------
     name : str
         User name, as in ``https://huggingface.co/<name>``.
-    full_name : str | None
-        Display name, when set.
-    organizations : tuple[str, ...]
-        Names of the organizations the account belongs to.
     token_name : str | None
         Name of the token on the website; ``None`` for tokens of a browser login.
-    token_role : str | None
-        Permission of the token, such as ``"read"``, ``"write"``, or ``"fineGrained"``.
 
     Raises
     ------
@@ -26,10 +20,7 @@ class AccountIdentity:
     """
 
     name: str
-    full_name: str | None = None
-    organizations: tuple[str, ...] = ()
     token_name: str | None = None
-    token_role: str | None = None
 
     def __post_init__(self) -> None:
         if not self.name:

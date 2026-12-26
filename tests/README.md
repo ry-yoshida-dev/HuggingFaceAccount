@@ -17,7 +17,7 @@ network access and without reading the real token.
 | [test_token_store.py](./test_token_store.py) | Files and format of the stored login, and logout. |
 | [test_hub_settings.py](./test_hub_settings.py) | Arguments of downloads, `from_pretrained`, and `HfApi`, offline snapshots, concurrent settings, and configuration sections that never hold a token. |
 | [test_hub_account_access.py](./test_hub_account_access.py) | Access, access requests, gating, identity, offline settings, and the unreachable period. |
-| [test_hub_account_login.py](./test_hub_account_login.py) | Token and browser logins, refused logins, cancellation, expiry, and logout. |
+| [test_hub_account_login.py](./test_hub_account_login.py) | Token and browser logins, refused logins and endpoints, failures, cancellation, expiry, and logout. |
 | [test_hub_api_client.py](./test_hub_api_client.py) | Timeouts, server errors, and routes of the Hub API client. |
 | [test_repository_type.py](./test_repository_type.py) | Repository kinds and the API collections listing them. |
 | [test_package_import.py](./test_package_import.py) | Importing the package loads neither `huggingface_hub` nor `transformers`. |

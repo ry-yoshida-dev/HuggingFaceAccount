@@ -60,9 +60,7 @@ class TestHubAccountAccess:
         self._log_in()
         account: HubAccount = self._account(hub, now)
         assert account.access_to(GATED_REPOSITORY) is AccessStatus.APPROVAL_NEEDED
-        assert account.identity() == AccountIdentity(
-            name=ACCOUNT_NAME, full_name="Some One", organizations=("team",), token_name="laptop", token_role="read"
-        )
+        assert account.identity() == AccountIdentity(name=ACCOUNT_NAME, token_name="laptop")
         assert hub.count("/whoami-v2") == 1
 
     def test_missing_repository_is_not_found(self, hub: FakeHub, now: list[float]) -> None:

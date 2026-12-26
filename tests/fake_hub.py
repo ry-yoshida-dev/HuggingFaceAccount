@@ -1,6 +1,6 @@
 import json
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import httpx2
 
@@ -34,6 +34,15 @@ class FakeHub:
         self.poll_answers: list[tuple[int, dict[str, object]]] = []
         self.requests: list[httpx2.Request] = []
         self.polled: threading.Event = threading.Event()
+        self.device_answer: dict[str, object] = {
+            "device_code": "device-secret",
+            "user_code": "ABCD-1234",
+            "verification_uri": "https://huggingface.co/device",
+            "verification_uri_complete": "https://huggingface.co/device?user_code=ABCD-1234",
+            "interval": 0.01,
+            "expires_in": 900,
+        }
+        self.on_poll: Callable[[], None] = self.polled.set
 
     @property
     def transport(self) -> httpx2.MockTransport:
@@ -59,19 +68,9 @@ class FakeHub:
                 200, json={"id": repository, "gated": "manual" if repository == GATED_REPOSITORY else False}
             )
         if path == "/oauth/device":
-            return httpx2.Response(
-                200,
-                json={
-                    "device_code": "device-secret",
-                    "user_code": "ABCD-1234",
-                    "verification_uri": "https://huggingface.co/device",
-                    "verification_uri_complete": "https://huggingface.co/device?user_code=ABCD-1234",
-                    "interval": 0.01,
-                    "expires_in": 900,
-                },
-            )
+            return httpx2.Response(200, json=self.device_answer)
         if path == "/oauth/token":
-            self.polled.set()
+            self.on_poll()
             status, answer = (
                 self.poll_answers.pop(0) if self.poll_answers else (400, {"error": "authorization_pending"})
             )

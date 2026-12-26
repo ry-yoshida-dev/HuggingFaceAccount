@@ -1,4 +1,3 @@
-from collections.abc import Callable, Mapping
 from types import TracebackType
 from typing import ClassVar, Self, cast
 
@@ -6,13 +5,11 @@ import httpx2
 
 from ..access import Gating
 from ..account_identity import AccountIdentity
-from ..authentication import AccessToken, BrowserLogin, TokenGrant
+from ..authentication import AccessToken
 from ..errors import HubResponseError, HubUnreachableError, TokenRejectedError
 from ..repository_type import RepositoryType
 from .access_check import AccessCheck
 from .access_outcome import AccessOutcome
-from .device_poll import DevicePoll
-from .device_poll_status import DevicePollStatus
 
 
 class HubApiClient:
@@ -32,15 +29,6 @@ class HubApiClient:
     GATED_CODE: ClassVar[str] = "GatedRepo"
     NOT_FOUND_CODE: ClassVar[str] = "RepoNotFound"
     INVALID_CREDENTIALS: ClassVar[str] = "Invalid credentials in Authorization header"
-    DEVICE_GRANT_TYPE: ClassVar[str] = "urn:ietf:params:oauth:grant-type:device_code"
-    DEFAULT_POLL_INTERVAL_SECONDS: ClassVar[float] = 5.0
-    DEFAULT_CODE_LIFETIME_SECONDS: ClassVar[float] = 900.0
-    POLL_STATUSES: ClassVar[Mapping[str, DevicePollStatus]] = {
-        "authorization_pending": DevicePollStatus.PENDING,
-        "slow_down": DevicePollStatus.SLOW_DOWN,
-        "expired_token": DevicePollStatus.EXPIRED,
-        "access_denied": DevicePollStatus.DENIED,
-    }
 
     def __init__(
         self,
@@ -127,20 +115,11 @@ class HubApiClient:
         name: object = account.get("name")
         if not isinstance(name, str) or not name:
             raise HubResponseError("Hugging Face answered whoami without an account name.")
-        full_name: object = account.get("fullname")
         access_token: dict[str, object] = self._object_of(self._object_of(account.get("auth")).get("accessToken"))
         token_name: object = access_token.get("displayName")
-        token_role: object = access_token.get("role")
         return AccountIdentity(
             name=name,
-            full_name=full_name if isinstance(full_name, str) and full_name else None,
-            organizations=tuple(
-                organization_name
-                for organization in self._list_of(account.get("orgs"))
-                if isinstance(organization_name := self._object_of(organization).get("name"), str)
-            ),
             token_name=token_name if isinstance(token_name, str) and token_name else None,
-            token_role=token_role if isinstance(token_role, str) and token_role else None,
         )
 
     def check_access(
@@ -219,100 +198,10 @@ class HubApiClient:
             return Gating.UNKNOWN
         return Gating.from_hub(self._json_object(response).get("gated"))
 
-    def request_device_code(self, client_id: str, now: Callable[[], float]) -> BrowserLogin:
-        """
-        Start a browser login by asking the Hub for a code the user approves on the website.
-
-        Parameters
-        ----------
-        client_id : str
-            OAuth client of the login, the one of the Hugging Face CLI.
-        now : Callable[[], float]
-            Clock the deadline of the code is counted on.
-
-        Returns
-        -------
-        BrowserLogin
-            Codes, page, and polling schedule.
-
-        Raises
-        ------
-        HubUnreachableError
-            If the Hub cannot be reached.
-        HubResponseError
-            If the Hub refuses the request or answers otherwise than expected.
-        """
-        response: httpx2.Response = self._send("POST", "/oauth/device", data={"client_id": client_id})
-        self._raise_unless_success(response)
-        device: dict[str, object] = self._json_object(response)
-        device_code: object = device.get("device_code")
-        user_code: object = device.get("user_code")
-        verification_uri: object = device.get("verification_uri")
-        complete_uri: object = device.get("verification_uri_complete")
-        if not isinstance(device_code, str) or not isinstance(user_code, str) or not isinstance(verification_uri, str):
-            raise HubResponseError("Hugging Face answered the login request without its codes.")
-        return BrowserLogin(
-            user_code=user_code,
-            verification_url=complete_uri if isinstance(complete_uri, str) and complete_uri else verification_uri,
-            device_code=device_code,
-            interval_seconds=self._seconds(device.get("interval"), self.DEFAULT_POLL_INTERVAL_SECONDS),
-            deadline=now() + self._seconds(device.get("expires_in"), self.DEFAULT_CODE_LIFETIME_SECONDS),
-        )
-
-    def poll_device_token(self, login: BrowserLogin, client_id: str) -> DevicePoll:
-        """
-        Ask once whether the user approved a browser login.
-
-        Parameters
-        ----------
-        login : BrowserLogin
-            Login started with ``request_device_code``.
-        client_id : str
-            OAuth client the login was started with.
-
-        Returns
-        -------
-        DevicePoll
-            ``TRANSIENT`` for failures that do not end the login, such as an unreachable Hub or a server error.
-        """
-        try:
-            response: httpx2.Response = self._send(
-                "POST",
-                "/oauth/token",
-                data={"grant_type": self.DEVICE_GRANT_TYPE, "device_code": login.device_code, "client_id": client_id},
-            )
-            if response.status_code >= self.SERVER_ERROR:
-                return DevicePoll(DevicePollStatus.TRANSIENT)
-            answer: dict[str, object] = self._json_object(response)
-        except (HubUnreachableError, HubResponseError) as error:
-            return DevicePoll(DevicePollStatus.TRANSIENT, message=str(error))
-        access_token: object = answer.get("access_token")
-        if isinstance(access_token, str) and access_token:
-            refresh_token: object = answer.get("refresh_token")
-            expires_in: object = answer.get("expires_in")
-            return DevicePoll(
-                DevicePollStatus.GRANTED,
-                TokenGrant(
-                    access_token=AccessToken(access_token),
-                    refresh_token=AccessToken(refresh_token)
-                    if isinstance(refresh_token, str) and refresh_token
-                    else None,
-                    expires_in_seconds=expires_in if isinstance(expires_in, int) and expires_in > 0 else None,
-                ),
-            )
-        error_code: object = answer.get("error")
-        description: object = answer.get("error_description")
-        if not isinstance(error_code, str):
-            return DevicePoll(DevicePollStatus.TRANSIENT)
-        message: str = f"{error_code}: {description}" if isinstance(description, str) else error_code
-        return DevicePoll(self.POLL_STATUSES.get(error_code, DevicePollStatus.FAILED), message=message)
-
-    def _send(
-        self, method: str, path: str, *, token: AccessToken | None = None, data: dict[str, str] | None = None
-    ) -> httpx2.Response:
+    def _send(self, method: str, path: str, *, token: AccessToken | None) -> httpx2.Response:
         headers: dict[str, str] = {} if token is None else {"Authorization": f"Bearer {token.secret}"}
         try:
-            return self._client.request(method, f"{self._endpoint}{path}", headers=headers, data=data)
+            return self._client.request(method, f"{self._endpoint}{path}", headers=headers)
         except httpx2.TransportError as error:
             raise HubUnreachableError(f"{self._endpoint} cannot be reached: {type(error).__name__}") from error
         except httpx2.HTTPError as error:
@@ -358,13 +247,3 @@ class HubApiClient:
         if not isinstance(value, dict):
             return None
         return {str(key): item for key, item in cast("dict[object, object]", value).items()}
-
-    @staticmethod
-    def _list_of(value: object) -> list[object]:
-        return list(cast("list[object]", value)) if isinstance(value, list) else []
-
-    @staticmethod
-    def _seconds(value: object, default: float) -> float:
-        if isinstance(value, int | float) and not isinstance(value, bool) and value > 0:
-            return float(value)
-        return default

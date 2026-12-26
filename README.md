@@ -15,7 +15,7 @@ stored where `hf auth login` stores it. Importing the package loads neither `hug
 | `hf_hub_download`, `snapshot_download` | per call | per call | per call | per call (`local_files_only`) |
 | `HfApi` | per client | per client | not used | refused: every method sends requests |
 | `from_pretrained` of `transformers` | per call | `HF_ENDPOINT` only | per call | per call; `pretrained_keywords` gives the location too, offline a cached folder that sends no request |
-| `HubAccount` | per account | per account | not used | per account: nothing is sent |
+| `HubAccount` | per account | per account; browser logins `HF_ENDPOINT` only | not used | per account: nothing is sent |
 
 | Token source | Token sent |
 | ------------ | ---------- |
@@ -31,6 +31,8 @@ Limits that belong to the libraries, not to this package:
 - Offline, `from_pretrained(..., local_files_only=True)` still starts a background request converting a checkpoint
   cached only as `pytorch_model.bin` to safetensors; `pretrained_keywords` passes the cached snapshot folder instead,
   which sends no request.
+- The browser login of `huggingface_hub` asks only the endpoint of `HF_ENDPOINT`; `start_browser_login` raises
+  `UnsupportedEndpointError` for any other endpoint. A cancelled login ends at its next poll, about five seconds.
 - The stored login lives where `huggingface_hub` was told at import (`HF_HOME`, `HF_TOKEN_PATH`), one per process.
   Renewing a stored browser-login token close to expiry goes to the endpoint of `HF_ENDPOINT`, and never happens
   while the settings are offline.
