@@ -21,7 +21,7 @@ from .errors import (
     UnsupportedEndpointError,
 )
 from .keywords import DownloadKeywords, PretrainedKeywords
-from .repository_id import RepositoryId
+from .repository_id_validator import RepositoryIdValidator
 from .repository_type import RepositoryType
 from .settings import HubSettings
 
@@ -45,7 +45,7 @@ __all__ = [
     "LoginNotEffectiveError",
     "PretrainedKeywords",
     "RepositoryAccessError",
-    "RepositoryId",
+    "RepositoryIdValidator",
     "RepositoryType",
     "SnapshotNotCachedError",
     "TokenRejectedError",

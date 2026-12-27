@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from .authentication import AccessToken, CredentialSource, TokenStore
 from .errors import HubOfflineError, SnapshotNotCachedError, UnsupportedEndpointError
 from .keywords import DownloadKeywords, PretrainedKeywords
-from .repository_id import RepositoryId
+from .repository_id_validator import RepositoryIdValidator
 from .repository_type import RepositoryType
 
 if TYPE_CHECKING:
@@ -298,7 +298,7 @@ class HubSettings:
         SnapshotNotCachedError
             If the revision is not in the cache, or only a part of it was downloaded.
         """
-        RepositoryId.validate(repository_id)
+        RepositoryIdValidator.validate(repository_id)
         import huggingface_hub
         from huggingface_hub.errors import LocalEntryNotFoundError
 

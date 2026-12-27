@@ -2,9 +2,9 @@ import re
 from typing import ClassVar
 
 
-class RepositoryId:
+class RepositoryIdValidator:
     """
-    Rules of a Hugging Face Hub repository id, ``<owner>/<name>`` or a legacy ``<name>``, as the Hub enforces them.
+    Checks Hugging Face Hub repository ids, ``<owner>/<name>`` or a legacy ``<name>``, by the rules the Hub enforces.
 
     Each part has at most 96 letters, digits, ``-``, ``_`` and ``.``, starts and ends with a letter or digit, and
     contains neither ``--`` nor ``..``.

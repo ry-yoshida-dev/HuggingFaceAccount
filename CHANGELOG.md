@@ -5,6 +5,16 @@ All notable changes are recorded here. The format follows
 [Semantic Versioning](https://semver.org/); before 1.0.0, a minor version may break
 the API.
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking:** classes named after an action or a value are named after what they do. The old names are gone:
+
+| Before | After |
+| ------ | ----- |
+| `RepositoryId` | `RepositoryIdValidator` |
+
 ## [0.3.0] - 2026-12-27
 
 ### Changed

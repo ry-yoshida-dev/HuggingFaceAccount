@@ -19,7 +19,7 @@ from .errors import (
     UnsupportedEndpointError,
 )
 from .hub_api import AccessCheck, AccessOutcome, HubApiClient
-from .repository_id import RepositoryId
+from .repository_id_validator import RepositoryIdValidator
 from .repository_type import RepositoryType
 from .settings import HubSettings
 
@@ -175,7 +175,7 @@ class HubAccount:
         ValueError
             If ``repository_id`` is not a valid repository id.
         """
-        RepositoryId.validate(repository_id)
+        RepositoryIdValidator.validate(repository_id)
         if self._settings.is_offline:
             return AccessStatus.UNKNOWN
         token: AccessToken | None = self._settings.token()
@@ -259,7 +259,7 @@ class HubAccount:
         ValueError
             If ``repository_id`` is not a valid repository id.
         """
-        RepositoryId.validate(repository_id)
+        RepositoryIdValidator.validate(repository_id)
         if self._settings.is_offline:
             return AccessRequest.UNCLEAR
         token: AccessToken | None = self._settings.token()
@@ -295,7 +295,7 @@ class HubAccount:
         ValueError
             If ``repository_id`` is not a valid repository id.
         """
-        RepositoryId.validate(repository_id)
+        RepositoryIdValidator.validate(repository_id)
         key: tuple[RepositoryType, str] = (repository_type, repository_id)
         with self._lock:
             known: Gating | None = self._gatings.get(key)
