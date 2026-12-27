@@ -7,7 +7,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-20T23:47:49.108879Z"
+exclude-newer = "2026-12-20T23:47:52.173538Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -224,7 +224,7 @@ wheels = [
 
 [[package]]
 name = "hugging-face-account"
-version = "0.3.0"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx2" },
