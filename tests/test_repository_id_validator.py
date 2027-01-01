@@ -25,6 +25,9 @@ class TestRepositoryIdValidator:
             "a b/c",
             "owner/a?b=c",
             "a\n",
+            "owner/a\u00e9b",
+            "a\u65e5b/c",
+            "owner/a\u0661b",
         ]
         + [f"owner/{'a' * 97}"],
     )
