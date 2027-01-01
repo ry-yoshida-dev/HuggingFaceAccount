@@ -34,6 +34,29 @@ class TestTokenStore:
         assert stored.sections() == ["first"]
         assert not store.remove_active()
 
+    def test_git_credentials_are_left_alone(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        asked: list[str] = []
+
+        def configured() -> bool:
+            asked.append("git")
+            return False
+
+        monkeypatch.setattr("huggingface_hub._login._is_git_credential_helper_configured", configured)
+        TokenStore().save(AccessToken("hf_first"), "first")
+        assert asked == []
+
+    def test_log_out_does_not_renew_an_expired_token(
+        self, isolated_login: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def renew(token: str) -> str:
+            raise AssertionError("renewing asks the Hub")
+
+        monkeypatch.setattr("huggingface_hub.utils._auth._refresh_oauth_token_if_needed", renew)
+        store: TokenStore = TokenStore()
+        store.save(AccessToken("hf_first"), "first", refresh_token=AccessToken("hf_refresh"), expires_at=1)
+        assert store.remove_active()
+        assert not (isolated_login / "token").exists()
+
     def test_token_file_without_stored_tokens_is_removed(self, isolated_login: Path) -> None:
         isolated_login.mkdir()
         _ = (isolated_login / "token").write_text("hf_cli")
