@@ -1,3 +1,4 @@
+import httpx2
 import pytest
 from fake_hub import ACCOUNT_NAME, GATED_REPOSITORY, OPEN_REPOSITORY, REFUSALS, VALID_TOKEN, FakeHub
 
@@ -163,3 +164,57 @@ class TestHubAccountAccess:
     def test_invalid_repository_id_is_refused(self, hub: FakeHub, now: list[float]) -> None:
         with pytest.raises(ValueError):
             _ = self._account(hub, now).access_to("a/b/c")
+
+    def test_negative_retry_time_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="unreachable_retry_seconds"):
+            _ = HubAccount(HubSettings(), unreachable_retry_seconds=-1.0)
+
+    def test_hub_is_asked_again_at_once_without_a_retry_time(self, hub: FakeHub) -> None:
+        settings: HubSettings = HubSettings(endpoint="https://hub.test")
+        account: HubAccount = HubAccount(
+            settings, unreachable_retry_seconds=0.0, transport=hub.transport, clock=lambda: 100.0
+        )
+        assert account.settings is settings
+        hub.is_unreachable = True
+        assert account.access_to(OPEN_REPOSITORY) is AccessStatus.UNKNOWN
+        hub.is_unreachable = False
+        assert account.access_to(OPEN_REPOSITORY) is AccessStatus.GRANTED
+
+    def test_successful_request_ends_the_wait_for_an_unreachable_hub(self, hub: FakeHub, now: list[float]) -> None:
+        self._log_in()
+        account: HubAccount = self._account(hub, now)
+        hub.is_unreachable = True
+        assert account.gating(OPEN_REPOSITORY) is Gating.UNKNOWN
+        hub.is_unreachable = False
+        assert account.gating(OPEN_REPOSITORY) is Gating.UNKNOWN
+        assert account.identity() is not None
+        assert account.gating(OPEN_REPOSITORY) is Gating.NOT_GATED
+
+    @pytest.mark.parametrize(
+        ("whoami", "status"),
+        [(401, AccessStatus.LOGIN_NEEDED), (500, AccessStatus.UNKNOWN), (200, AccessStatus.APPROVAL_NEEDED)],
+    )
+    def test_refusal_of_a_gated_repository_depends_on_the_token(
+        self, now: list[float], whoami: int, status: AccessStatus
+    ) -> None:
+        self._log_in()
+
+        def handle(request: httpx2.Request) -> httpx2.Response:
+            if request.url.path.endswith("/whoami-v2"):
+                return httpx2.Response(whoami, json={"name": ACCOUNT_NAME})
+            return httpx2.Response(403, headers={"X-Error-Code": "GatedRepo"})
+
+        account: HubAccount = HubAccount(
+            HubSettings(endpoint="https://hub.test"), transport=httpx2.MockTransport(handle), clock=lambda: now[0]
+        )
+        assert account.access_to(GATED_REPOSITORY) is status
+
+    def test_gating_is_unknown_but_asked_again_after_a_server_error(self, now: list[float]) -> None:
+        answers: list[httpx2.Response] = [httpx2.Response(500), httpx2.Response(200, json={"gated": "auto"})]
+        account: HubAccount = HubAccount(
+            HubSettings(endpoint="https://hub.test"),
+            transport=httpx2.MockTransport(lambda _request: answers.pop(0)),
+            clock=lambda: now[0],
+        )
+        assert account.gating(GATED_REPOSITORY) is Gating.UNKNOWN
+        assert account.gating(GATED_REPOSITORY) is Gating.AUTOMATIC

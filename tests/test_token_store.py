@@ -1,6 +1,8 @@
 import configparser
 from pathlib import Path
 
+import pytest
+
 from hugging_face_account import AccessToken, TokenStore
 
 
@@ -37,3 +39,9 @@ class TestTokenStore:
         _ = (isolated_login / "token").write_text("hf_cli")
         assert TokenStore().remove_active()
         assert not (isolated_login / "token").exists()
+
+    @pytest.mark.parametrize("name", ["", "  "])
+    def test_token_needs_a_name(self, isolated_login: Path, name: str) -> None:
+        with pytest.raises(ValueError, match="name"):
+            TokenStore().save(AccessToken("hf_first"), name)
+        assert not isolated_login.exists()

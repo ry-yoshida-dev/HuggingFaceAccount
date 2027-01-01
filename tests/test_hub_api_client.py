@@ -9,6 +9,9 @@ from silent_handler import SilentHandler
 
 from hugging_face_account import (
     AccessStatus,
+    AccessToken,
+    AccountIdentity,
+    Gating,
     HubAccount,
     HubResponseError,
     HubSettings,
@@ -69,3 +72,77 @@ class TestHubApiClient:
         ) as client:
             _ = client.check_access(REPOSITORY, RepositoryType.DATASET, None)
         assert paths == [f"/api/datasets/{REPOSITORY}/auth-check"]
+
+    @staticmethod
+    def _client(answer: httpx2.Response | httpx2.HTTPError) -> HubApiClient:
+        def handle(_request: httpx2.Request) -> httpx2.Response:
+            if isinstance(answer, httpx2.HTTPError):
+                raise answer
+            return answer
+
+        return HubApiClient(
+            "https://hub.test", timeout_seconds=1.0, user_agent="test", transport=httpx2.MockTransport(handle)
+        )
+
+    def test_invalid_arguments_are_refused(self) -> None:
+        with pytest.raises(ValueError, match="endpoint"):
+            _ = HubApiClient("", timeout_seconds=1.0, user_agent="test")
+        for seconds in (0.0, -1.0):
+            with pytest.raises(ValueError, match="timeout_seconds"):
+                _ = HubApiClient("https://hub.test", timeout_seconds=seconds, user_agent="test")
+
+    @pytest.mark.parametrize(
+        ("answer", "message"),
+        [
+            (httpx2.Response(200, text="<html>"), "not JSON"),
+            (httpx2.Response(200, json=["someone"]), "not an object"),
+            (httpx2.Response(200, json={"name": ""}), "account name"),
+            (httpx2.Response(503, json={"error": "Overloaded"}), "503 to /api/whoami-v2: Overloaded"),
+            (httpx2.Response(503, headers={"X-Error-Message": "Later"}, json={"error": "Overloaded"}), "Later"),
+            (httpx2.TooManyRedirects("too many"), "otherwise than expected"),
+        ],
+    )
+    def test_unusable_identity_answers(self, answer: httpx2.Response | httpx2.HTTPError, message: str) -> None:
+        with self._client(answer) as client, pytest.raises(HubResponseError, match=message):
+            _ = client.whoami(AccessToken("hf_valid"))
+
+    @pytest.mark.parametrize("auth", [None, {}, {"accessToken": None}, {"accessToken": {"displayName": ""}}])
+    def test_token_without_a_name(self, auth: object) -> None:
+        with self._client(httpx2.Response(200, json={"name": "someone", "auth": auth})) as client:
+            assert client.whoami(AccessToken("hf_valid")) == AccountIdentity(name="someone", token_name=None)
+
+    @pytest.mark.parametrize(
+        ("gated", "gating"),
+        [
+            (False, Gating.NOT_GATED),
+            ("auto", Gating.AUTOMATIC),
+            ("manual", Gating.MANUAL),
+            (True, Gating.UNKNOWN),
+            ("another", Gating.UNKNOWN),
+            (None, Gating.UNKNOWN),
+        ],
+    )
+    def test_gating_kinds(self, gated: object, gating: Gating) -> None:
+        with self._client(httpx2.Response(200, json={"gated": gated})) as client:
+            assert client.gating(REPOSITORY, RepositoryType.MODEL, None) is gating
+
+    def test_gating_of_hidden_repositories_and_broken_servers(self) -> None:
+        with self._client(httpx2.Response(404)) as client:
+            assert client.gating(REPOSITORY, RepositoryType.MODEL, None) is Gating.UNKNOWN
+        with self._client(httpx2.Response(500)) as client, pytest.raises(HubResponseError, match="500"):
+            _ = client.gating(REPOSITORY, RepositoryType.MODEL, None)
+
+    def test_requests_name_the_program_and_carry_the_token(self) -> None:
+        requests: list[httpx2.Request] = []
+
+        def handle(request: httpx2.Request) -> httpx2.Response:
+            requests.append(request)
+            return httpx2.Response(200, json={"gated": False})
+
+        with HubApiClient(
+            "https://hub.test", timeout_seconds=1.0, user_agent="program", transport=httpx2.MockTransport(handle)
+        ) as client:
+            _ = client.gating(REPOSITORY, RepositoryType.SPACE, AccessToken("hf_valid"))
+        assert requests[0].url.path == f"/api/spaces/{REPOSITORY}"
+        assert requests[0].headers["Authorization"] == "Bearer hf_valid"
+        assert requests[0].headers["User-Agent"] == "program"

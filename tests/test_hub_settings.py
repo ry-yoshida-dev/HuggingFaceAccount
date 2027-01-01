@@ -178,6 +178,17 @@ class TestHubSettings:
         with pytest.raises(ValueError, match="name_or_path"):
             _ = HubSettings().pretrained_keywords(" ")
 
+    def test_blank_names_and_revisions_are_refused(self) -> None:
+        with pytest.raises(ValueError, match="name_or_path"):
+            _ = HubSettings().pretrained_keywords(" ")
+        with pytest.raises(ValueError, match="revision"):
+            _ = HubSettings().pretrained_keywords(REPOSITORY, revision=" ")
+
+    def test_endpoint_of_the_process_is_the_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(constants, "ENDPOINT", "https://mirror.test/")
+        assert HubSettings().resolved_endpoint == "https://mirror.test"
+        assert HubSettings(endpoint="https://hub.test/").resolved_endpoint == "https://hub.test"
+
     def test_api_carries_token_and_endpoint_and_refuses_offline(self) -> None:
         api: huggingface_hub.HfApi = (
             HubSettings(endpoint="https://mirror.example")

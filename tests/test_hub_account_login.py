@@ -224,6 +224,16 @@ class TestHubAccountLogin:
             _ = account.finish_browser_login(account.start_browser_login())
         assert TokenStore().read(is_refreshed=False) is None
 
+    def test_refused_login_request_is_told(self, hub: FakeHub, account: HubAccount) -> None:
+        hub.device_answer = {**hub.device_answer, "user_code": ""}
+        with pytest.raises(HubResponseError, match="without its codes"):
+            _ = account.start_browser_login()
+
+    def test_login_codes_must_not_be_empty(self, account: HubAccount) -> None:
+        device = account.start_browser_login().device
+        with pytest.raises(ValueError, match="user_code"):
+            _ = BrowserLogin(user_code="", verification_url="https://huggingface.co/device", device=device)
+
     def test_log_out_removes_the_login(self, account: HubAccount) -> None:
         _ = account.log_in_with_token(AccessToken(VALID_TOKEN))
         assert account.log_out()
